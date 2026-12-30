@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Space Smuggler</title>
+<meta name="claude:search" content="Space Smuggler is a space smuggling trading game. Fly between planets, buy spice, weapons, medicine, alien pets and AI cores cheap, sell high, and dodge the Empire's random cargo seizures to reach 50,000 credits. Shareable result.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Nunito:wght@600;800&display=swap">
+<style>
+/* purse on top, star map in the middle, cargo market underneath */
+:root{--void:#070a1a;--panel:#11162e;--line:#2b3564;--ink:#e8ecff;--dim:#939cc8;--cyan:#56e0ff;--gold:#ffd166;--red:#ff5c6c;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--void);color:var(--ink);font-family:Nunito,system-ui,sans-serif;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#app{position:fixed;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);max-width:520px;margin:0 auto;display:flex;flex-direction:column}
+.pad{padding-left:16px;padding-right:16px}
+#top{padding-block:8px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#cr{font:900 22px Orbitron,system-ui,sans-serif;color:var(--gold)}
+.small{font-size:12px;color:var(--dim)}
+#bar{height:6px;background:var(--line);margin-top:4px}#bar i{display:block;height:100%;background:var(--gold);width:0}
+#map{position:relative;flex:0 0 29%;min-height:140px}
+#map canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+#market{background:var(--panel);border-top:2px solid var(--line);padding-block:8px;flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto}
+#goods{flex:1;display:flex;flex-direction:column}
+#where{font:700 15px Orbitron,system-ui,sans-serif;color:var(--cyan)}
+#note{font-size:12px;min-height:34px;line-height:1.35;margin:2px 0}
+.good{display:grid;grid-template-columns:minmax(0,1fr) 62px 46px 46px 52px;gap:6px;align-items:center;flex:1 0 auto;padding:2px 0;border-top:1px solid var(--line)}
+.good b{font-size:15px;display:block;line-height:1.2}
+.good .price{font:700 12px Orbitron,system-ui,sans-serif}
+.good .price{text-align:right;line-height:1.25}.price em{display:block;font:800 12px Nunito,system-ui,sans-serif}
+.good button{height:46px;padding:0;font:800 15px Nunito,system-ui,sans-serif}
+.good button.main{font-size:26px}
+button{color:var(--ink);background:#1d2550;border:1px solid #47549a;border-radius:6px;cursor:pointer}
+button:disabled{opacity:.3;cursor:default}
+button:focus-visible{outline:3px solid var(--cyan)}
+.screen{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:safe center;padding:16px;overflow:auto;background:rgba(4,6,18,.86)}
+.card{display:flex;flex-direction:column;gap:10px;width:100%;max-width:340px;box-sizing:border-box;padding:22px;text-align:center;background:var(--panel);border:2px solid var(--cyan);border-radius:12px}
+.card.bad{border-color:var(--red)}
+h1{font:900 26px/1.2 Orbitron,system-ui,sans-serif;margin:0;text-wrap:balance}
+p{margin:0;line-height:1.5}
+.big{padding:12px;font:700 16px Orbitron,system-ui,sans-serif}
+#art:empty{display:none}#art svg{display:block;width:100%;border-radius:6px}
+.boarding{animation:flash .9s ease-out}
+@keyframes flash{0%,30%,60%{box-shadow:0 0 0 100vmax rgba(255,40,60,.75)}15%,45%,100%{box-shadow:0 0 0 100vmax rgba(255,40,60,0)}}
+@media (prefers-reduced-motion:reduce){.boarding{animation:none}}
+textarea{font:14px system-ui,sans-serif;width:100%;box-sizing:border-box;-webkit-user-select:text;user-select:text}
+@media (max-height:640px){#map{flex-basis:25%;min-height:120px}.good button{height:40px}#note{min-height:0}}
+</style>
+</head>
+<body>
+<div id="app">
+ <header id="top" class="pad"><div class="row"><span id="cr"></span><span class="small" id="stats"></span></div><div id="bar"><i></i></div></header>
+ <div id="map"><canvas id="c" role="img" aria-label="Star map. Choose a planet to fly to."></canvas></div>
+ <section id="market" class="pad"><div class="row"><span id="where"></span><span class="small">Tap a planet to fly</span></div><p id="note" aria-live="polite"></p><div id="goods"></div></section>
+ <div class="screen" id="over"><div class="card" id="card">
+  <div id="art"></div>
+  <h1 id="title">Space Smuggler</h1>
+  <p id="msg">Buy low on one planet, sell high on another. Reach <b>50,000 credits</b> to retire.<br><br>The Empire may stop you between planets and find one type of cargo, taking some, all or none of it. Spread your cargo to stay safer.</p>
+  <button class="big" id="go">Launch</button>
+  <button class="big" id="share" hidden>Share result</button>
+  <textarea id="stext" rows="3" readonly aria-label="Result to share" hidden></textarea>
+ </div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const GOAL=50000,HOLD=40,START=1000;
+/* name, icon, lowest, highest usual price */
+const GOODS=[['Medicine','💊',30,120],['Spice','🌶️',90,360],['Weapons','🔫',220,760],['Alien pets','🐙',450,1500],['AI cores','🧠',900,3000]];
+/* name, x, y, radius, colours, ring, cheap good, dear good */
+const PLANETS=[['Vesk',.18,.22,19,['#ffb37a','#8a2f1f'],0,1,3],['Orrin',.52,.14,15,['#a8f0ff','#1f5f8a'],1,0,2],['Kaddar',.84,.27,22,['#d9b3ff','#3f2178'],0,2,4],['Mirel',.31,.55,23,['#9df5a0','#145c4a'],1,3,0],['Duna Prime',.68,.55,17,['#ffe29a','#9a6415'],0,4,1],['Frost',.14,.82,15,['#f4fbff','#6b87b8'],0,0,4],['Nyx',.50,.84,20,['#ff8fb1','#4b1638'],0,2,1],['Halcyon',.86,.81,18,['#8fb8ff','#202a7a'],1,4,3]];
+let S,ac,best=0;
+try{best=+localStorage.getItem('runBest')||0}catch(e){}
+function tone(f,d,to,type='sine',v=.12){if(!ac)return;const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);a.gain.setValueAtTime(v,t);a.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(a).connect(ac.destination);o.start();o.stop(t+d)}
+const rnd=(a,b)=>a+Math.random()*(b-a),n=x=>Math.round(x).toLocaleString('en-GB');
+const held=()=>S.have.reduce((a,b)=>a+b,0);
+const r10=v=>Math.max(10,Math.round(v/10)*10);
+function prices(p){const P=PLANETS[p];S.news='';S.price=GOODS.map(([,,lo,hi],i)=>{let v=rnd(lo,hi);if(i===P[6])v*=.65;if(i===P[7])v*=1.45;return r10(v)});
+ if(Math.random()<.25){const i=Math.random()*5|0,up=Math.random()<.5;S.price[i]=r10(up?GOODS[i][3]*rnd(1.6,2.4):GOODS[i][2]*rnd(.4,.7));S.news=up?`Shortage! ${GOODS[i][0]} prices are sky high.`:`Glut! ${GOODS[i][0]} is going very cheap.`}}
+function fresh(){S={mode:'menu',at:0,cr:START,have:[0,0,0,0,0],paid:[0,0,0,0,0],jumps:0,raids:0,patrol:null,deal:null,t:0,from:0,to:0,u:0,raid:false};prices(0);S.news=''}
+/* price band against the item's usual range */
+const BANDS=[['Very low','#3dff8b'],['Low','#a8f5b8'],['Average','#c9d0f5'],['High','#ffb16b'],['Very high','#ff5c6c']];
+const band=(i,v)=>{const[,,lo,hi]=GOODS[i],t=(v-lo)/(hi-lo);return t<.1?0:t<.35?1:t<=.65?2:t<=.9?3:4};
+function ui(){const P=PLANETS[S.at];$('cr').textContent=n(S.cr)+' cr';$('stats').textContent=`Hold ${held()}/${HOLD} · Jump ${S.jumps} · Goal ${n(GOAL)}`;$('bar').firstChild.style.width=Math.min(100,S.cr/GOAL*100)+'%';
+ $('where').textContent=S.mode==='fly'?'In hyperspace…':P[0];
+ $('note').textContent=S.news||`${GOODS[P[6]][0]} is usually cheap here. ${GOODS[P[7]][0]} usually sells well.`;
+ GOODS.forEach(([name,icon,lo,hi],i)=>{const r=$('goods').children[i],v=S.price[i],h=S.have[i],fly=S.mode!=='play',can=Math.min(HOLD-held(),Math.floor(S.cr/v));
+  r.querySelector('b').textContent=`${icon} ${name}`;r.querySelector('small').textContent=h?`Carrying ${h}, paid ${n(r10(S.paid[i]))} (${BANDS[band(i,r10(S.paid[i]))][0].toLowerCase()})`:'';
+  const p=r.querySelector('.price');const[word,col]=BANDS[band(i,v)];p.innerHTML=fly?'—':`<em style="color:${col}">${word}</em>${n(v)}`;
+  const[s,b,m]=r.querySelectorAll('button');s.disabled=fly||!h;b.disabled=fly||can<1;const sellAll=h&&(can<1||v>S.paid[i]);m.textContent=sellAll?'Sell all':'Max';m.disabled=fly||(sellAll?!h:can<1)})}
+function buy(i,q){q=Math.min(q,HOLD-held(),Math.floor(S.cr/S.price[i]));if(q<1)return;S.paid[i]=(S.paid[i]*S.have[i]+S.price[i]*q)/(S.have[i]+q);S.have[i]+=q;S.cr-=S.price[i]*q;tone(330,.1,500);ui()}
+function sell(i,q){q=Math.min(q,S.have[i]);if(q<1)return;S.have[i]-=q;S.cr+=S.price[i]*q;tone(660,.14,1100,'triangle');ui();check()}
+GOODS.forEach((_,i)=>{const r=document.createElement('div');r.className='good';r.innerHTML='<span><b></b><small class="small"></small></span><span class="price"></span><button class="main" aria-label="Sell one">−</button><button class="main" aria-label="Buy one">+</button><button></button>';
+ $('goods').append(r);const[s,b,m]=r.querySelectorAll('button');s.onclick=()=>sell(i,1);b.onclick=()=>buy(i,1);m.onclick=()=>m.textContent==='Max'?buy(i,HOLD):sell(i,HOLD)});
+const svg=body=>`<svg viewBox="0 0 300 170" role="img">${body}</svg>`;
+function trooper(x,y,k){return`<g transform="translate(${x} ${y}) scale(${k})"><path d="M-17 26L-24 70h14l10-30 10 30h14L17 26Z" fill="#15171d"/>
+<path d="M-25-14Q0-24 25-14L18 30h-36Z" fill="#242833" stroke="#7b8498" stroke-width="1.5"/><path d="M-9-10h18l-4 24h-10Z" fill="#3a4050"/>
+<path d="M-31-13l12-7 3 16-12 4ZM31-13l-12-7-3 16 12 4Z" fill="#3a4050" stroke="#8b93a8"/>
+<path d="M-15-24Q-16-49 0-50Q16-49 15-24L9-17h-18Z" fill="#2c313d" stroke="#9aa3b8" stroke-width="1.5"/>
+<path d="M-12-35h24l-3 7h-7l-2 5-2-5h-7Z" fill="#ff3b4e"/><path d="M0-50v12" stroke="#9aa3b8" stroke-width="2"/>
+<path d="M-34 14L22-2l5 7-20 8 2 11-9 2-3-9-28 8Z" fill="#0b0c10" stroke="#6c7488"/></g>`}
+const ART={
+raid:()=>svg(`<rect width="300" height="170" fill="#1a0e14"/><path d="M0 0L90 30v100L0 170ZM300 0l-90 30v100l90 40Z" fill="#2a2631"/>
+<path d="M90 30h120v100H90Z" fill="#ffd9a8"/><path d="M90 30h30l-12 100H90ZM210 30h-34l16 100h18Z" fill="#4a4652"/>
+<g fill="#fff" opacity=".35"><circle cx="120" cy="120" r="30"/><circle cx="180" cy="124" r="36"/><circle cx="150" cy="138" r="34"/></g>
+${trooper(150,88,.85)}${trooper(72,104,1.15)}${trooper(232,108,1.2)}
+<path d="M98 108L0 150M258 112l42 22M168 90l90-66" stroke="#ff3b4e" stroke-width="4" stroke-linecap="round"/>
+<rect width="300" height="170" fill="none" stroke="#ff3b4e" stroke-width="6"/>`),
+spy:()=>svg(`<rect width="300" height="170" fill="#0c1020"/><path d="M0 130h300v40H0Z" fill="#1a1f33"/><circle cx="40" cy="30" r="50" fill="#ffb25c" opacity=".12"/>
+<path d="M42 170Q44 96 80 78Q70 30 112 24Q154 30 142 80Q176 98 180 170Z" fill="#4b4a3a" stroke="#8d8a68" stroke-width="2"/>
+<path d="M88 74Q84 40 112 38Q139 42 134 76Q112 96 88 74Z" fill="#14120f"/><path d="M93 62q18-9 36 0v10q-18 9-36 0Z" fill="#c99a78"/>
+<path d="M92 70q20 8 38 0l-5 18q-14 8-28 0Z" fill="#6e3a2e"/><g fill="#14120f"><circle cx="103" cy="63" r="2.5"/><circle cx="120" cy="63" r="2.5"/></g>
+<path d="M150 128l34-6 8 10-36 10Z" fill="#2b2f3c"/><path d="M172 124L150 30h130l-92 94Z" fill="#4fd8ff" opacity=".18"/>
+<g fill="none" stroke="#6fe4ff" stroke-width="1.5"><ellipse cx="214" cy="62" rx="56" ry="24"/><ellipse cx="214" cy="62" rx="30" ry="12"/><circle cx="214" cy="62" r="5"/></g>
+<g fill="#ff4d5e"><circle cx="247" cy="51" r="6"/><circle cx="182" cy="74" r="6"/></g>`),
+trader:()=>svg(`<rect width="300" height="170" fill="#22140f"/><circle cx="150" cy="70" r="90" fill="#ff9d3c" opacity=".16"/>
+<path d="M0 24q75 22 150 0t150 0V0H0Z" fill="#6b3326"/><g stroke="#8a5a3a" stroke-width="6"><path d="M22 20v120M278 20v120"/></g>
+<path d="M82 150Q86 96 122 90h56q36 6 40 60Z" fill="#5b4a6e" stroke="#9c86b5" stroke-width="2"/>
+<path d="M112 62Q108 24 150 22Q192 24 188 62Q190 100 150 106Q110 100 112 62Z" fill="#7fa877" stroke="#3f5c3c" stroke-width="2"/>
+<path d="M113 54L82 34l26 40ZM187 54l31-20-26 40Z" fill="#6c9466"/><path d="M112 50h76" stroke="#3a2b1c" stroke-width="7"/>
+<g fill="#1c1c22" stroke="#d6a548" stroke-width="4"><circle cx="134" cy="56" r="13"/><circle cx="168" cy="56" r="13"/></g><g fill="#9ff3ff"><circle cx="130" cy="52" r="4"/><circle cx="164" cy="52" r="4"/></g>
+<path d="M134 84q16 9 32 0" fill="none" stroke="#2c3f29" stroke-width="3"/><path d="M128 88q4 20-6 30M172 88q-4 20 6 30" fill="none" stroke="#7fa877" stroke-width="6" stroke-linecap="round"/>
+<path d="M0 140h300v30H0Z" fill="#4a2f20"/><path d="M0 140h300" stroke="#8a5a3a" stroke-width="4"/>
+<g stroke="#d9c7a0" stroke-width="2"><rect x="34" y="112" width="34" height="28" fill="#7d5a34"/><rect x="232" y="118" width="30" height="22" fill="#4d6b78"/></g>
+<g fill="#ffd166"><ellipse cx="196" cy="136" rx="10" ry="4"/><ellipse cx="212" cy="140" rx="10" ry="4"/><ellipse cx="204" cy="132" rx="10" ry="4"/></g>`)};
+/* one chance meeting at most when you land */
+function meet(){const roll=Math.random();if(roll>=.3)return;const others=PLANETS.map((_,i)=>i).filter(i=>i!==S.at).sort(()=>Math.random()-.5);
+ const done=()=>{S.mode='play';$('over').hidden=true;ui()};
+ if(roll<.15){S.patrol=others.slice(0,2);const where=S.patrol.map(i=>PLANETS[i][0]).join(' and ');S.news=`Spy: patrols at ${where} on your next jump.`;
+  S.mode='meet';ui();panel('A rebel spy',`"The Empire will be at <b>${where}</b> on your next move. Go anywhere else and you're safe."`,'OK',done,false,false,ART.spy())}
+ else{const p=others[0],gd=Math.random()*5|0,v=r10(GOODS[gd][2]*rnd(.4,.65));S.deal={p,g:gd,v};S.news=`Trader: ${GOODS[gd][0]} very low (${n(v)}) on ${PLANETS[p][0]}, next jump only.`;
+  S.mode='meet';ui();panel('A travelling trader',`"${GOODS[gd][1]} <b>${GOODS[gd][0]}</b> is going for just <b>${n(v)}</b> on <b>${PLANETS[p][0]}</b>. Be there on your next move."`,'OK',done,false,false,ART.trader())}}
+function panel(title,msg,btn,fn,bad,share,art){$('art').innerHTML=art||'';$('title').textContent=title;$('msg').innerHTML=msg;$('go').textContent=btn;$('go').onclick=fn;$('card').className='card'+(bad?' bad':'');$('share').hidden=!share;$('share').textContent='Share result';$('stext').hidden=true;$('over').hidden=false}
+function close(){S.mode='play';$('over').hidden=true;ui();check()}
+function check(){if(S.mode!=='play')return;
+ if(S.cr>=GOAL){S.mode='end';[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.4,0,'triangle'),i*130));if(!best||S.jumps<best){best=S.jumps;try{localStorage.setItem('runBest',best)}catch(e){}}
+  return end('You can retire!',`You made ${n(S.cr)} credits in ${S.jumps} jumps.<br>Stopped by the Empire ${S.raids} ${S.raids===1?'time':'times'}.<br>Best: ${best} jumps.`,`I made my fortune smuggling in ${S.jumps} jumps in Space Smuggler. Can you beat that?`,false)}
+ const broke=!held()&&S.cr<Math.min(...S.price);
+ if(broke){S.mode='end';return end('Stranded',`You landed on ${PLANETS[S.at][0]} with an empty hold and ${n(S.cr)} credits. The cheapest cargo here costs ${n(Math.min(...S.price))}.`+`<br>Jumps made: ${S.jumps}.`,`I got stranded after ${S.jumps} jumps in Space Smuggler. Can you do better?`,true)}}
+function end(title,msg,share,bad){$('stext').value=share;panel(title,msg,'Play again',launch,bad,true)}
+function launch(){try{ac=ac||new AudioContext();ac.resume()}catch(e){}fresh();close()}
+function fly(p){if(S.mode!=='play'||p===S.at)return;S.mode='fly';S.from=S.at;S.to=p;S.u=0;S.jumps++;S.raid=held()>0&&(S.patrol?S.patrol.includes(p):Math.random()<.25);S.patrol=null;S.caught=false;tone(120,.9,700,'sawtooth',.06);ui()}
+/* the Empire finds one type of cargo and takes none, some or all of it */
+function seize(){const carried=S.have.map((h,i)=>h?i:-1).filter(i=>i>=0),pick=carried[Math.random()*carried.length|0],roll=Math.random(),share=roll<.2?0:roll<.4?1:rnd(.15,.85);
+ return S.have.map((h,i)=>i===pick&&share?Math.max(1,Math.round(h*share)):0)}
+function intercept(){S.mode='raid';S.raids++;const took=seize(),total=took.reduce((a,b)=>a+b,0),had=held();took.forEach((q,i)=>S.have[i]-=q);
+ [300,220,300,220].forEach((f,i)=>setTimeout(()=>tone(f,.22,0,'square',.07),i*220));
+ const list=took.map((q,i)=>q?`${GOODS[i][1]} ${q} ${GOODS[i][0]}`:'').filter(Boolean).join('<br>');
+ ui();panel('You are boarded!',!total?'They search the ship and find nothing. You got away with everything.':total===had?`They seized the lot:<br>${list}`:`They seized:<br>${list}<br>You keep ${had-total} of ${had}.`,'OK',()=>{S.mode='fly';$('card').classList.remove('boarding');$('over').hidden=true;ui()},total>0,false,ART.raid());$('card').classList.add('boarding')}
+function arrive(){S.at=S.to;S.mode='play';prices(S.at);const d=S.deal;S.deal=null;if(d&&d.p===S.at){S.price[d.g]=d.v;S.news=`The trader was right. ${GOODS[d.g][0]} is very low here.`}tone(520,.25,880);ui();check();if(S.mode==='play')meet()}
+/* drawing */
+const stars=Array.from({length:130},()=>[Math.random(),Math.random(),Math.random()*1.4+.3,Math.random()*7]);
+function disc(x,y,r,f){g.fillStyle=f;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function glow(x,y,r,c){const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,c);q.addColorStop(1,'rgba(0,0,0,0)');disc(x,y,r,q)}
+const pos=(i,w,h)=>[PLANETS[i][1]*w,8+PLANETS[i][2]*(h-30)];
+function planet(i,x,y){const[name,,,R0,[a,b],ring,cheap]=PLANETS[i],r=R0*Math.min(1,cv.clientHeight/260+.15);
+ glow(x,y,r*1.9,a+'44');
+ const q=g.createRadialGradient(x-r*.45,y-r*.45,1,x,y,r*1.25);q.addColorStop(0,a);q.addColorStop(1,b);
+ if(ring){g.strokeStyle=a+'99';g.lineWidth=3;g.beginPath();g.ellipse(x,y,r*1.75,r*.5,-.35,Math.PI,Math.PI*2);g.stroke()}
+ disc(x,y,r,q);g.save();g.beginPath();g.arc(x,y,r,0,7);g.clip();
+ for(let k=0;k<6;k++){g.fillStyle=k%2?'rgba(255,255,255,.13)':'rgba(0,0,0,.16)';g.beginPath();g.ellipse(x+Math.sin(i*5+k)*r*.6,y+(k-2.5)*r*.36,r*(.5+((i+k)%3)*.25),r*(.08+(k%2)*.07),.15,0,7);g.fill()}
+ const sh=g.createLinearGradient(x-r,y-r,x+r,y+r);sh.addColorStop(.45,'rgba(0,0,0,0)');sh.addColorStop(1,'rgba(0,0,10,.7)');disc(x,y,r,sh);g.restore();
+ if(ring){g.strokeStyle=a;g.lineWidth=3;g.beginPath();g.ellipse(x,y,r*1.75,r*.5,-.35,0,Math.PI);g.stroke()}
+ g.font='700 11px Orbitron,system-ui';g.textAlign='center';g.fillStyle=i===S.at&&S.mode!=='fly'?'#56e0ff':'#c9d0f5';g.fillText(name,x,y+r+13);
+ if(S.mode==='play'&&S.patrol&&S.patrol.includes(i)){g.strokeStyle='#ff5c6c';g.lineWidth=2.5;g.setLineDash([6,4]);g.beginPath();g.arc(x,y,r+7,S.t,S.t+Math.PI*2);g.stroke();g.setLineDash([]);g.font='900 10px Orbitron,system-ui';g.fillStyle='#ff5c6c';g.fillText('EMPIRE',x,y-r-10)}
+ if(S.mode==='play'&&S.deal&&S.deal.p===i){g.font='800 13px Nunito,system-ui';g.fillStyle='#3dff8b';g.fillText(`${GOODS[S.deal.g][1]} Very low`,x,y-r-10)}}
+const poly=(f,p,st)=>{g.fillStyle=f;g.beginPath();p.forEach(([a,b],i)=>i?g.lineTo(a,b):g.moveTo(a,b));g.closePath();g.fill();if(st){g.strokeStyle=st;g.lineWidth=.8;g.stroke()}};
+const seg=(c,x,y,X,Y,w=.7)=>{g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke()};
+/* battered freighter: offset cockpit, cargo pods, three burners */
+function ship(x,y,a){g.save();g.translate(x,y);g.rotate(a);g.scale(1.15,1.15);const f=(S.mode==='fly'?16:6)+Math.random()*4;
+ for(const k of[-7,0,7]){const q=g.createLinearGradient(-19,0,-19-f,0);q.addColorStop(0,'#e8fbff');q.addColorStop(.35,'#3fb8ff');q.addColorStop(1,'rgba(40,90,255,0)');poly(q,[[-18,k-2.6],[-19-f,k],[-18,k+2.6]])}
+ for(const k of[-7,0,7]){g.fillStyle='#3a3d45';g.fillRect(-20,k-3,6,6)}
+ poly('#8d8a82',[[-15,-12],[2,-12],[10,-6],[24,-4],[24,-1],[10,-1],[10,4],[4,11],[-15,11],[-17,6],[-17,-7]],'#2b2a28');
+ poly('#6d6a64',[[-13,-16],[0,-16],[2,-12],[-15,-12]],'#2b2a28');poly('#6d6a64',[[-12,11],[1,11],[-2,15],[-10,15]],'#2b2a28');
+ poly('#a9a59a',[[2,4],[16,5],[21,8],[16,11],[4,11]],'#2b2a28');poly('#16232e',[[15,6],[19,8],[15,10]]);
+ for(const[a1,b1,c1,d1]of[[-11,-12,-11,11],[-3,-12,-3,11],[-15,-3,9,-3],[-15,4,3,4]])seg('rgba(30,28,25,.55)',a1,b1,c1,d1);
+ g.fillStyle='#9b4a32';g.fillRect(-9,-10,5,6);g.fillStyle='#55524d';g.fillRect(-1,5,4,4);
+ g.fillStyle='#4a4742';g.beginPath();g.arc(-5,0,4,0,7);g.fill();seg('#c8c4b8',-5,0,3,-1,1.4);g.restore()}
+/* imperial dreadnought: long armoured spine, hammer prow, hangar glow */
+function cruiser(x,y,sc){g.save();g.translate(x,y);g.scale(sc,sc);
+ const beam=g.createLinearGradient(0,14,0,66);beam.addColorStop(0,'rgba(255,70,80,.5)');beam.addColorStop(1,'rgba(255,70,80,0)');poly(beam,[[-9,14],[9,14],[30,66],[-30,66]]);
+ for(const k of[-8,0,8])glow(-80,k,11,'rgba(120,200,255,.9)');
+ poly('#3b404c',[[-78,-13],[-50,-15],[-40,-9],[38,-7],[50,-19],[68,-19],[80,-6],[80,7],[68,17],[50,17],[38,7],[-30,9],[-44,17],[-78,13]],'#12141a');
+ poly('#565d6c',[[-72,-13],[-50,-15],[-40,-9],[38,-7],[50,-19],[68,-19],[76,-10],[40,-2],[-72,-4]]);
+ poly('#474d5a',[[-58,-15],[-50,-27],[-30,-27],[-24,-12]],'#12141a');g.fillStyle='#2b2f39';g.fillRect(-46,-35,3,9);g.fillRect(-37,-32,2,6);
+ for(let i=-68;i<76;i+=9)seg('rgba(10,12,18,.6)',i,-6,i,6);seg('#12141a',-76,2,78,2,1);
+ g.fillStyle='#ff8a5c';g.fillRect(-20,10,30,3);
+ for(let i=0;i<26;i++){g.fillStyle=(Math.floor(S.t*3)+i*7)%11?'#cfe3ff':'#ff4d5e';g.fillRect(-70+i*5.6,(i%3)*3-3,1.2,1.2)}
+ for(const[a1,b1]of[[55,-19],[66,-19],[-8,-8],[14,-8]]){g.fillStyle='#2b2f39';g.fillRect(a1-3,b1-3,6,3);seg('#8a91a0',a1,b1-2,a1+9,b1-3,1)}
+ g.restore()}
+function draw(){const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(2,devicePixelRatio||1);if(!w)return;
+ if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+ g.setTransform(d,0,0,d,0,0);g.fillStyle='#070a1a';g.fillRect(0,0,w,h);glow(w*.25,h*.3,w*.6,'rgba(90,50,170,.28)');glow(w*.8,h*.75,w*.55,'rgba(20,110,150,.26)');
+ for(const[x,y,r,p]of stars){g.globalAlpha=.45+.45*Math.sin(S.t*1.6+p);const sx=(x*w-(S.mode==='fly'?S.t*90*r:0))%w;disc((sx+w)%w,y*h,r,'#fff')}g.globalAlpha=1;
+ g.strokeStyle='rgba(86,224,255,.5)';g.setLineDash([4,7]);if(S.mode==='fly'||S.mode==='raid'){const a=pos(S.from,w,h),b=pos(S.to,w,h);g.beginPath();g.moveTo(...a);g.lineTo(...b);g.stroke()}g.setLineDash([]);
+ PLANETS.forEach((_,i)=>planet(i,...pos(i,w,h)));
+ if(S.mode==='fly'||S.mode==='raid'){const a=pos(S.from,w,h),b=pos(S.to,w,h),e=S.u*S.u*(3-2*S.u),x=a[0]+(b[0]-a[0])*e,y=a[1]+(b[1]-a[1])*e;ship(x,y,Math.atan2(b[1]-a[1],b[0]-a[0]));if(S.caught)cruiser(w/2,Math.max(48,Math.min(y-50,h*.45)),Math.min(1.5,w/240))}
+ else{const[x,y]=pos(S.at,w,h),o=S.t*1.3,R=PLANETS[S.at][3]+13;ship(x+Math.cos(o)*R,y+Math.sin(o)*R*.6,Math.atan2(Math.cos(o)*.6,-Math.sin(o)))}}
+function update(dt){S.t+=dt;if(S.mode!=='fly')return;S.u=Math.min(1,S.u+dt/1.1);
+ if(S.raid&&!S.caught&&S.u>=.5){S.caught=true;intercept();return}if(S.u>=1)arrive()}
+let prev=0;function frame(now){const dt=Math.min(.05,(now-prev)/1000||0);prev=now;update(dt);draw();requestAnimationFrame(frame)}
+cv.addEventListener('pointerdown',e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let hit=-1,bd=40;PLANETS.forEach((_,i)=>{const[a,b]=pos(i,r.width,r.height),d=Math.hypot(a-x,b-y);if(d<bd){bd=d;hit=i}});if(hit>=0)fly(hit)});
+/* keys 1-8 fly to a planet */
+addEventListener('keydown',e=>{const i=+e.key-1;if(S.mode==='play'&&PLANETS[i])fly(i)});
+const own=/^https?:$/.test(location.protocol)&&!/claude|anthropic/.test(location.hostname);
+const link=()=>own?location.href.split('#')[0]:'https://claude.ai/artifact/HRejbQEYL4wRx7nvPuTduX';
+$('share').onclick=()=>{const t=$('stext'),msg=t.value.split('\n')[0],url=link(),full=url?msg+'\n'+url:msg;
+ const fail=()=>{t.value=full;t.hidden=false;t.focus();t.select();$('share').textContent='Press and hold to copy'};
+ const copy=()=>{try{navigator.clipboard.writeText(full).then(()=>$('share').textContent='Copied!',fail)}catch(e){fail()}};
+ if(own&&navigator.share)navigator.share({title:'Space Smuggler',text:msg,url}).catch(e=>{if(e.name!=='AbortError')copy()});else copy()};
+$('go').onclick=launch;fresh();ui();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
